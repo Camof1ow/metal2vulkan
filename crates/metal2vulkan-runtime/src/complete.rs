@@ -751,6 +751,9 @@ pub(crate) fn run(core: Arc<Core>) {
                 calibration = Calibration::read(&core).or(calibration);
                 calibrated = times::host_time();
             }
+            if calibration.is_none() && core.calibrated.is_none() {
+                calibration = stamps.iter().flatten().next().map(|&(_, end)| Calibration::seen_at(end, seen));
+            }
             let round = Round::at(seen, read, stamped, calibrated);
             for (retiree, stamps) in retire.into_iter().zip(stamps) {
                 #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]

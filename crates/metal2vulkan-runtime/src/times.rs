@@ -165,8 +165,10 @@ pub(crate) struct Calibration {
 }
 
 impl Calibration {
-    /// Reads the two clocks in one call, or None where the call fails.
+    /// Reads the two clocks in one call, or None where the call fails or the device has no
+    /// `VK_EXT_calibrated_timestamps`.
     pub(crate) fn read(core: &Core) -> Option<Calibration> {
+        let calibrated = core.calibrated.as_ref()?;
         let infos = [
             vk::CalibratedTimestampInfoKHR::default().time_domain(vk::TimeDomainKHR::DEVICE),
             vk::CalibratedTimestampInfoKHR::default().time_domain(HOST_DOMAIN),
@@ -174,7 +176,7 @@ impl Calibration {
         // The call's own time, counted with it (`Metrics::calibrations`): two clock reads.
         let began = host_time();
         // SAFETY: the device enables the extension (the floor's), and calibrates both domains.
-        let read = unsafe { core.calibrated.get_calibrated_timestamps(&infos) };
+        let read = unsafe { calibrated.get_calibrated_timestamps(&infos) };
         core.counters.calibrated(host_time().saturating_sub(began));
         let (values, _) = read.ok()?;
         let host = host_nanos(values[1])?;
@@ -192,6 +194,14 @@ impl Calibration {
     /// The host time it read.
     pub(crate) fn host(&self) -> u64 {
         self.host
+    }
+
+    /// x86sim-arm64 로컬 패치: calibrated timestamps가 없는 기기에서 완료 스레드가 본 시각으로 만든 보정.
+    /// 커맨드 버퍼의 끝 tick `end`를 완료를 본 호스트 시각 `seen`에 둔다. seen은 실제 끝보다 늦으므로 위쪽 한계이고,
+    /// 이후 `place`가 더 이른 완료를 볼 때마다 앞으로 당겨진다.
+    /// shortcut: GPU·호스트 시계 drift는 보정하지 않는다, GPU 시간 값이 중요해지면 주기적 재기준을 넣는다
+    pub(crate) fn seen_at(end: u64, seen: u64) -> Calibration {
+        Calibration { tick: end, host: seen }
     }
 
     /// The host times of a command buffer's two timestamps, apart by the ticks' own span

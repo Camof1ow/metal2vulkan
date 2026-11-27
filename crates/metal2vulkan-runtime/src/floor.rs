@@ -24,18 +24,18 @@ pub const INSTANCE_EXTENSIONS: &[&CStr] = &[ash::khr::surface::NAME];
 pub const OPTIONAL_INSTANCE_EXTENSIONS: &[&CStr] = &[ash::khr::portability_enumeration::NAME];
 
 /// The device extensions the runtime requires and device creation enables: presenting, null
-/// descriptors and image reads out of range answered by the device, the GPU's clock read with
-/// the host's, for GPU times on the host clock ([`host_time`](crate::host_time)), and lines drawn
-/// by Bresenham's rule, Metal's (`VK_EXT_line_rasterization`'s `bresenhamLines`).
+/// descriptors and image reads out of range answered by the device, and lines drawn by
+/// Bresenham's rule, Metal's (`VK_EXT_line_rasterization`'s `bresenhamLines`).
+// x86sim-arm64 로컬 패치: VK_EXT_calibrated_timestamps는 OPTIONAL_EXTENSIONS로 옮겼다(turnip/Adreno X1-85에 없음).
+// 본가 소유자 규칙 2(두 번째 방식은 정해진 기능에만)에 어긋나 본가에 올리지 않는다.
 pub const DEVICE_EXTENSIONS: &[&CStr] = &[
     ash::khr::swapchain::NAME,
     ash::ext::robustness2::NAME,
-    ash::ext::calibrated_timestamps::NAME,
     ash::ext::line_rasterization::NAME,
 ];
 
-/// The time domains the floor requires the device to calibrate together: its own clock, and the
-/// host clock of [`host_time`](crate::host_time) ([`HOST_DOMAIN`](crate::HOST_DOMAIN)).
+/// The time domains a device calibrates together where it has `VK_EXT_calibrated_timestamps`: its
+/// own clock, and the host clock of [`host_time`](crate::host_time) ([`HOST_DOMAIN`](crate::HOST_DOMAIN)).
 pub const TIME_DOMAINS: [vk::TimeDomainKHR; 2] =
     [vk::TimeDomainKHR::DEVICE, crate::times::HOST_DOMAIN];
 
@@ -82,6 +82,7 @@ pub const OPTIONAL_EXTENSIONS: &[&CStr] = &[
     ash::ext::device_fault::NAME,
     ash::ext::pipeline_robustness::NAME,
     MAINTENANCE8,
+    ash::ext::calibrated_timestamps::NAME,
 ];
 
 /// `VK_KHR_maintenance8`, which ash 0.38 does not bind: one of [`OPTIONAL_EXTENSIONS`], for its
@@ -969,9 +970,6 @@ pub enum Missing {
         /// lists: Vulkan answers which types a buffer can use only for a created device.
         offered: String,
     },
-    /// A time domain of [`TIME_DOMAINS`] the device does not calibrate
-    /// (`vkGetPhysicalDeviceCalibrateableTimeDomainsEXT`), as Vulkan names it.
-    TimeDomain(&'static str),
     /// The layout of one of the runtime's descriptor sets, `set` 0 (empty) or 1 (the texture and
     /// sampler arrays), which `vkGetDescriptorSetLayoutSupport` reports unsupported. Vulkan
     /// answers it only for a created device, so `Device::new` asks it, and
@@ -1004,7 +1002,6 @@ impl fmt::Display for Missing {
                 f,
                 "a memory type with {flags} for buffers (the device offers buffers: {offered})"
             ),
-            Missing::TimeDomain(name) => write!(f, "the calibrateable time domain {name}"),
             Missing::SetLayout { set } => write!(
                 f,
                 "support for descriptor set {set}'s layout (vkGetDescriptorSetLayoutSupport)"
@@ -1085,6 +1082,9 @@ pub struct Capabilities {
     /// [`feedback_loop`](Self::feedback_loop) holds, the border-swizzle ones where the device reports
     /// both, and the barycentric one where the device lists its extension and reports it.
     pub features: Features,
+    /// `VK_EXT_calibrated_timestamps` with both [`TIME_DOMAINS`]: GPU times are placed by a
+    /// calibration. Without it, by the host time the completion thread saw a command buffer complete.
+    pub calibrated_timestamps: bool,
     /// The device extensions device creation enables: [`DEVICE_EXTENSIONS`], then each of
     /// [`OPTIONAL_EXTENSIONS`] the device lists, then [`ATTACHMENT_READ_EXTENSIONS`] where
     /// [`feedback_loop`](Self::feedback_loop) holds, then [`BORDER_SWIZZLE_EXTENSIONS`] where the
@@ -1417,11 +1417,6 @@ pub(crate) fn decide(device: &Queried) -> Result<Capabilities, BelowFloor> {
     if let Err(lacking) = choose(&device.memory, u32::MAX) {
         missing.extend(lacking);
     }
-    for domain in TIME_DOMAINS {
-        if !device.time_domains.contains(&domain) {
-            missing.push(Missing::TimeDomain(time_domain_name(domain)));
-        }
-    }
     let Some((queue_family, _)) = family.filter(|_| missing.is_empty()) else {
         return Err(BelowFloor { missing });
     };
@@ -1475,6 +1470,8 @@ pub(crate) fn decide(device: &Queried) -> Result<Capabilities, BelowFloor> {
         }
     }
     let indirect_commands = indirect_commands(device, &mut features);
+    let calibrated_timestamps = listed(ash::ext::calibrated_timestamps::NAME)
+        && TIME_DOMAINS.iter().all(|domain| device.time_domains.contains(domain));
     Ok(Capabilities {
         float16: features.vulkan12.shader_float16 == vk::TRUE,
         storage_read_without_format: features.core.shader_storage_image_read_without_format
@@ -1492,6 +1489,7 @@ pub(crate) fn decide(device: &Queried) -> Result<Capabilities, BelowFloor> {
         attachment_reads,
         feedback_loop,
         features,
+        calibrated_timestamps,
         extensions: DEVICE_EXTENSIONS
             .iter()
             .chain(
@@ -1806,17 +1804,4 @@ pub(crate) fn vulkan_name(member: &str) -> String {
         }
     }
     name
-}
-
-/// The Vulkan name of a time domain of [`TIME_DOMAINS`].
-pub(crate) fn time_domain_name(domain: vk::TimeDomainKHR) -> &'static str {
-    match domain {
-        vk::TimeDomainKHR::DEVICE => "VK_TIME_DOMAIN_DEVICE_EXT",
-        vk::TimeDomainKHR::CLOCK_MONOTONIC => "VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT",
-        vk::TimeDomainKHR::CLOCK_MONOTONIC_RAW => "VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_EXT",
-        vk::TimeDomainKHR::QUERY_PERFORMANCE_COUNTER => {
-            "VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT"
-        }
-        _ => "an unnamed time domain",
-    }
 }

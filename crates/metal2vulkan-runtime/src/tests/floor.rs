@@ -1303,7 +1303,6 @@ fn every_missing_item_is_named_at_once() {
         [
             Missing::Extension(ash::khr::swapchain::NAME),
             Missing::Extension(ash::ext::robustness2::NAME),
-            Missing::Extension(ash::ext::calibrated_timestamps::NAME),
             Missing::Extension(ash::ext::line_rasterization::NAME),
             feature("VkPhysicalDeviceFeatures", "shaderInt64"),
             feature("VkPhysicalDeviceVulkan13Features", "dynamicRendering"),
@@ -1326,7 +1325,7 @@ fn every_missing_item_is_named_at_once() {
     assert_eq!(
         below.to_string(),
         "the device is below the runtime's floor: it lacks VK_KHR_swapchain; \
-         VK_EXT_robustness2; VK_EXT_calibrated_timestamps; VK_EXT_line_rasterization; VkPhysicalDeviceFeatures.shaderInt64; VkPhysicalDeviceVulkan13Features.dynamicRendering; \
+         VK_EXT_robustness2; VK_EXT_line_rasterization; VkPhysicalDeviceFeatures.shaderInt64; VkPhysicalDeviceVulkan13Features.dynamicRendering; \
          maxColorAttachments 4, below 8; a queue family with graphics and compute; a memory \
          type with VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | \
          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT for buffers (the device offers buffers: type 0 \
@@ -2515,29 +2514,15 @@ fn a_device_with_no_cached_coherent_type_opens_where_the_floor_chooses_its_types
     });
 }
 
-/// A device that does not calibrate the host clock's time domain with its own is below the floor,
-/// named for the domain; one that calibrates neither is named for both, its own first.
+/// x86sim-arm64 로컬 패치: 호스트 시계와 함께 보정하지 못하는 기기도 바닥 위에 있고, GPU 시간을 보정 없이
+/// 둔다(`calibrated_timestamps` false).
 #[test]
-fn a_device_that_does_not_calibrate_the_host_clock_is_below_the_floor() {
+fn a_device_that_does_not_calibrate_the_host_clock_is_above_the_floor_without_calibration() {
     let mut device = at_the_floor();
     device.time_domains = vec![vk::TimeDomainKHR::DEVICE];
-    let host = crate::floor::time_domain_name(crate::HOST_DOMAIN);
-    let missing = only_missing(&device);
-    assert_eq!(missing, Missing::TimeDomain(host));
-    assert_eq!(
-        missing.to_string(),
-        format!("the calibrateable time domain {host}")
-    );
-    device.time_domains.clear();
-    let Err(below) = decide(&device) else {
-        panic!("the device is above the floor");
+    let Ok(capabilities) = decide(&device) else {
+        panic!("the device is below the floor");
     };
-    assert_eq!(
-        below.missing,
-        [
-            Missing::TimeDomain("VK_TIME_DOMAIN_DEVICE_EXT"),
-            Missing::TimeDomain(host)
-        ]
-    );
+    assert!(!capabilities.calibrated_timestamps);
     assert!(TIME_DOMAINS[1] == crate::HOST_DOMAIN);
 }

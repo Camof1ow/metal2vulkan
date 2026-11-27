@@ -263,8 +263,9 @@ pub(crate) struct Core {
     pub(crate) counters: Counters,
     /// What the device's timestamps count.
     pub(crate) ticks: Ticks,
-    /// `VK_EXT_calibrated_timestamps`, the floor's: the GPU's clock read with the host's.
-    pub(crate) calibrated: ash::ext::calibrated_timestamps::Device,
+    /// `VK_EXT_calibrated_timestamps`: the GPU's clock read with the host's, where the device has it
+    /// (`floor::Capabilities::calibrated_timestamps`).
+    pub(crate) calibrated: Option<ash::ext::calibrated_timestamps::Device>,
     /// Device creation enabled the attachment feedback loop (`floor::Capabilities::feedback_loop`):
     /// every render pipeline takes its colour flag, and a draw reads an attachment of its pass
     /// with the image in the feedback layout.
@@ -751,7 +752,9 @@ impl Device {
             properties.properties.limits.timestamp_period,
             families[family as usize].timestamp_valid_bits,
         );
-        let calibrated = ash::ext::calibrated_timestamps::Device::new(vk_instance, &device);
+        let calibrated = capabilities
+            .calibrated_timestamps
+            .then(|| ash::ext::calibrated_timestamps::Device::new(vk_instance, &device));
         // SAFETY: the device was made from `raw` with `capabilities.extensions`.
         let imports = unsafe {
             Imports::new(
